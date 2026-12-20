@@ -10317,6 +10317,269 @@ mainmenu.MainMenuWindow._clockchat_mod_new_patched = True
 
 
 # ---------------------------------------------------------------------------
+# ClockChat self-updater (GitHub manifest; only this exact plugin file).
+# ---------------------------------------------------------------------------
+
+_CLOCKCHAT_UPDATE_MANIFEST = (
+    'https://raw.githubusercontent.com/Sorena274376Dev/'
+    'ClockChat-Updates/main/update.json'
+)
+_CLOCKCHAT_UPDATE_VERSION = '1.0'
+_CLOCKCHAT_UPDATE_FILENAME = 'ClockChat_Mod_v8_moon_up30_moon_key_titles_aligned.py'
+_CLOCKCHAT_UPDATE_LOCK = threading.Lock()
+_CLOCKCHAT_UPDATE_STATE = {
+    'status': 'idle', 'downloaded': 0, 'total': 0,
+    'message': '', 'error': '', 'version': '',
+}
+_CLOCKCHAT_UPDATE_WINDOW = None
+
+
+def _clockchat_version_tuple(value):
+    try:
+        parts = str(value).strip().split('.')
+        if not parts or any(not part.isdigit() for part in parts):
+            return ()
+        return tuple(int(part) for part in parts)
+    except Exception:
+        return ()
+
+
+def _clockchat_version_is_newer(remote, local):
+    a = _clockchat_version_tuple(remote)
+    b = _clockchat_version_tuple(local)
+    if not a or not b:
+        return False
+    width = max(len(a), len(b))
+    return a + (0,) * (width - len(a)) > b + (0,) * (width - len(b))
+
+
+def _clockchat_check_update_worker():
+    try:
+        req = urllib.request.Request(
+            _CLOCKCHAT_UPDATE_MANIFEST,
+            headers={'User-Agent': 'ClockChat-Updater/1.0'},
+        )
+        with urllib.request.urlopen(req, timeout=12) as response:
+            raw = response.read(64 * 1024 + 1)
+        if len(raw) > 64 * 1024:
+            raise ValueError('Update manifest is too large.')
+        manifest = json.loads(raw.decode('utf-8'))
+        if not isinstance(manifest, dict):
+            raise ValueError('Invalid update manifest.')
+        remote_version = str(manifest.get('version', '')).strip()
+        minimum_version = str(manifest.get('minimum_version', '1.0')).strip()
+        download_url = str(manifest.get('download_url', '')).strip()
+        if not download_url.startswith('https://raw.githubusercontent.com/Sorena274376Dev/ClockChat-Updates/'):
+            raise ValueError('Untrusted update download URL.')
+        if not _clockchat_version_tuple(remote_version):
+            raise ValueError('Invalid update version.')
+        if not _clockchat_version_tuple(minimum_version):
+            raise ValueError('Invalid minimum version.')
+        if _clockchat_version_is_newer(minimum_version, _CLOCKCHAT_UPDATE_VERSION):
+            raise ValueError('This update requires a newer base version.')
+        if _clockchat_version_is_newer(remote_version, _CLOCKCHAT_UPDATE_VERSION):
+            changelog = manifest.get('changelog', [])
+            if not isinstance(changelog, list):
+                changelog = []
+            details = '\n'.join(str(item)[:100] for item in changelog[:4])
+            bui.pushcall(
+                lambda: _clockchat_open_update_window(remote_version, download_url, details),
+                from_other_thread=True,
+            )
+    except Exception as exc:
+        # Update checks are optional; network or manifest errors must not affect
+        # normal ClockChat startup.
+        print('ClockChat update check skipped:', exc)
+
+
+def _clockchat_start_update_download(download_url, remote_version):
+    with _CLOCKCHAT_UPDATE_LOCK:
+        if _CLOCKCHAT_UPDATE_STATE.get('status') == 'downloading':
+            return
+        _CLOCKCHAT_UPDATE_STATE.update({
+            'status': 'downloading', 'downloaded': 0, 'total': 0,
+            'message': 'Downloading update...', 'error': '',
+            'version': remote_version,
+        })
+
+    def worker():
+        temp_path = None
+        try:
+            target_path = os.path.realpath(__file__)
+            if os.path.basename(target_path) != _CLOCKCHAT_UPDATE_FILENAME:
+                raise RuntimeError('ClockChat file name does not match the expected plugin.')
+            normalized = target_path.replace('\\', '/')
+            if '/mods/' not in normalized.lower():
+                raise RuntimeError('ClockChat plugin folder could not be verified.')
+            parent = os.path.dirname(target_path)
+            temp_path = target_path + '.clockchat-update-tmp'
+            backup_path = target_path + '.backup'
+
+            req = urllib.request.Request(
+                download_url,
+                headers={'User-Agent': 'ClockChat-Updater/1.0'},
+            )
+            with urllib.request.urlopen(req, timeout=30) as response:
+                total_header = response.headers.get('Content-Length')
+                total = int(total_header) if total_header and total_header.isdigit() else 0
+                if total and (total < 1024 or total > 5 * 1024 * 1024):
+                    raise ValueError('Downloaded file size is outside the allowed range.')
+                with open(temp_path, 'wb') as output:
+                    downloaded = 0
+                    while True:
+                        chunk = response.read(64 * 1024)
+                        if not chunk:
+                            break
+                        downloaded += len(chunk)
+                        if downloaded > 5 * 1024 * 1024:
+                            raise ValueError('Update file is too large.')
+                        output.write(chunk)
+                        with _CLOCKCHAT_UPDATE_LOCK:
+                            _CLOCKCHAT_UPDATE_STATE['downloaded'] = downloaded
+                            _CLOCKCHAT_UPDATE_STATE['total'] = total
+                    output.flush()
+                    os.fsync(output.fileno())
+
+            if os.path.getsize(temp_path) < 1024:
+                raise ValueError('Downloaded update file is incomplete.')
+            with open(temp_path, 'rb') as source:
+                source_bytes = source.read()
+            source_text = source_bytes.decode('utf-8-sig')
+            compile(source_text, target_path, 'exec')
+            if 'class ClockChatModNew(Plugin)' not in source_text:
+                raise ValueError('Downloaded file is not a ClockChat plugin.')
+
+            # Keep a single, clearly named backup beside ClockChat. No other
+            # plugin or settings file is enumerated, changed, or removed.
+            import shutil
+            shutil.copy2(target_path, backup_path)
+            os.replace(temp_path, target_path)
+            temp_path = None
+            with _CLOCKCHAT_UPDATE_LOCK:
+                _CLOCKCHAT_UPDATE_STATE.update({
+                    'status': 'complete',
+                    'message': 'Please restart the game to complete the update.',
+                    'downloaded': downloaded,
+                    'total': total or downloaded,
+                })
+        except Exception as exc:
+            with _CLOCKCHAT_UPDATE_LOCK:
+                _CLOCKCHAT_UPDATE_STATE.update({
+                    'status': 'error',
+                    'message': 'Update could not be installed. Your current version is unchanged.',
+                    'error': str(exc)[:180],
+                })
+        finally:
+            if temp_path and os.path.exists(temp_path):
+                try:
+                    os.remove(temp_path)
+                except Exception:
+                    pass
+
+    threading.Thread(target=worker, name='ClockChatUpdateDownload', daemon=True).start()
+
+
+class _ClockChatUpdateWindow:
+    def __init__(self, version, download_url, changelog=''):
+        global _CLOCKCHAT_UPDATE_WINDOW
+        _CLOCKCHAT_UPDATE_WINDOW = self
+        self._download_url = download_url
+        self._version = version
+        x, y = _screen_center(460, 270)
+        self._root = bui.containerwidget(
+            parent=_overlay_parent(), position=(x, y), size=(460, 270),
+            scale=1.0, color=(0.16, 0.16, 0.19),
+            transition='in_scale', claim_outside_clicks=True,
+        )
+        bui.textwidget(
+            parent=self._root, position=(30, 218), size=(400, 30),
+            text='ClockChat Update Available', scale=1.0,
+            color=(1, 1, 1), h_align='center', v_align='center',
+        )
+        self._status = bui.textwidget(
+            parent=self._root, position=(28, 166), size=(404, 40),
+            text='Version ' + version + ' is available.', scale=0.78,
+            color=(0.85, 0.9, 1), h_align='center', v_align='center',
+        )
+        self._details = bui.textwidget(
+            parent=self._root, position=(35, 112), size=(390, 48),
+            text=changelog[:220], scale=0.62, color=(0.8, 0.8, 0.8),
+            h_align='center', v_align='center',
+        )
+        self._download_btn = bw(
+            parent=self._root, position=(48, 48), size=(170, 42),
+            button_type='square', label='Download Update', text_scale=0.72,
+            color=(0.16, 0.42, 0.28), textcolor=(1, 1, 1), autoselect=True,
+            on_activate_call=bui.WeakCall(self._download),
+        )
+        self._later_btn = bw(
+            parent=self._root, position=(242, 48), size=(170, 42),
+            button_type='square', label='Later', text_scale=0.78,
+            color=(0.28, 0.30, 0.36), textcolor=(1, 1, 1), autoselect=True,
+            on_activate_call=bui.WeakCall(self._close),
+        )
+        self._timer = None
+
+    def _download(self):
+        bui.buttonwidget(edit=self._download_btn, label='Downloading...')
+        bui.buttonwidget(edit=self._download_btn, enable=False)
+        bui.textwidget(edit=self._status, text='Downloading update... 0%')
+        _clockchat_start_update_download(self._download_url, self._version)
+        self._timer = bui.AppTimer(0.2, self._tick, repeat=True)
+
+    def _tick(self):
+        with _CLOCKCHAT_UPDATE_LOCK:
+            state = dict(_CLOCKCHAT_UPDATE_STATE)
+        status = state.get('status')
+        if status == 'downloading':
+            total = state.get('total') or 0
+            downloaded = state.get('downloaded') or 0
+            percent = min(99, int(downloaded * 100 / total)) if total else 0
+            bui.textwidget(edit=self._status, text='Downloading update... ' + str(percent) + '%')
+        elif status == 'complete':
+            bui.textwidget(edit=self._status, text=state.get('message', 'Please restart the game to complete the update.'))
+            bui.textwidget(edit=self._details, text='Backup saved as .backup')
+            bui.buttonwidget(edit=self._download_btn, label='Downloaded')
+            if self._timer is not None:
+                self._timer = None
+        elif status == 'error':
+            message = state.get('message', 'Update failed.')
+            detail = state.get('error', '')
+            bui.textwidget(edit=self._status, text=message)
+            bui.textwidget(edit=self._details, text=detail)
+            if self._timer is not None:
+                self._timer = None
+
+    def _close(self):
+        global _CLOCKCHAT_UPDATE_WINDOW
+        _CLOCKCHAT_UPDATE_WINDOW = None
+        try:
+            bui.containerwidget(edit=self._root, transition='out_scale')
+        except Exception:
+            pass
+
+
+def _clockchat_open_update_window(version, download_url, changelog=''):
+    global _CLOCKCHAT_UPDATE_WINDOW
+    try:
+        if _CLOCKCHAT_UPDATE_WINDOW is not None:
+            return
+        _ClockChatUpdateWindow(version, download_url, changelog)
+    except Exception as exc:
+        print('ClockChat update window error:', exc)
+
+
+def _clockchat_schedule_update_check():
+    try:
+        threading.Thread(
+            target=_clockchat_check_update_worker,
+            name='ClockChatUpdateCheck', daemon=True,
+        ).start()
+    except Exception as exc:
+        print('ClockChat update scheduler error:', exc)
+
+
+# ---------------------------------------------------------------------------
 # Plugin.
 # ---------------------------------------------------------------------------
 
@@ -10365,3 +10628,9 @@ class ClockChatModNew(Plugin):
                 30.0, _start_network_probe, repeat=True)
         else:
             self._set_network_status_disabled()
+
+        # Check GitHub in the background; failures never block game startup.
+        try:
+            bui.AppTimer(8.0, _clockchat_schedule_update_check)
+        except Exception as exc:
+            print('ClockChat update check timer error:', exc)
