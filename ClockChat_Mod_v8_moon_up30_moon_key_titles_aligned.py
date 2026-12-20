@@ -10324,7 +10324,7 @@ _CLOCKCHAT_UPDATE_MANIFEST = (
     'https://raw.githubusercontent.com/Sorena274376Dev/'
     'ClockChat-Updates/main/update.json'
 )
-_CLOCKCHAT_UPDATE_VERSION = '1.0'
+_CLOCKCHAT_UPDATE_VERSION = '1.1'
 _CLOCKCHAT_UPDATE_FILENAME = 'ClockChat_Mod_v8_moon_up30_moon_key_titles_aligned.py'
 _CLOCKCHAT_UPDATE_LOCK = threading.Lock()
 _CLOCKCHAT_UPDATE_STATE = {
