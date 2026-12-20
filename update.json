@@ -1,9 +1,10 @@
 {
   "version": "1.4",
-  "download_url": "https://raw.githubusercontent.com/Sorena274376Dev/ClockChat-Updates/main/ClockChat_Mod_v8_moon_up30_moon_key_titles_aligned_v1.3.py",
+  "download_url": "https://raw.githubusercontent.com/Sorena274376Dev/ClockChat-Updates/main/ClockChat_API9_Scheduler_Test.py",
   "changelog": [
-    "Added automatic update system",
-    "Improved update installation"
+    "Fixed download button error",
+    "Added download progress and cancel",
+    "Improved update installation and backup"
   ],
   "minimum_version": "1.0"
 }
