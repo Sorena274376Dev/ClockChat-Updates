@@ -14,6 +14,7 @@ import os
 import threading
 import time
 import socket
+import http.client
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -10312,6 +10313,56 @@ _CLOCKCHAT_UPDATE_STATE = {
 _CLOCKCHAT_UPDATE_WINDOW = None
 
 
+class _ClockChatIPv4HTTPSConnection(http.client.HTTPSConnection):
+    """HTTPS connection used only by ClockChat updater; resolve IPv4 only."""
+    def connect(self):
+        # Preserve normal proxy-tunnel behavior if one is configured.
+        if getattr(self, '_tunnel_host', None):
+            return http.client.HTTPSConnection.connect(self)
+
+        addresses = socket.getaddrinfo(
+            self.host, self.port, socket.AF_INET, socket.SOCK_STREAM
+        )
+        last_error = None
+        for family, socktype, proto, _canonname, sockaddr in addresses:
+            sock = None
+            try:
+                sock = socket.socket(family, socktype, proto)
+                if self.timeout is not socket._GLOBAL_DEFAULT_TIMEOUT:
+                    sock.settimeout(self.timeout)
+                if self.source_address:
+                    sock.bind(self.source_address)
+                sock.connect(sockaddr)
+                self.sock = self._context.wrap_socket(
+                    sock, server_hostname=self.host
+                )
+                return
+            except Exception as exc:
+                last_error = exc
+                if sock is not None:
+                    try:
+                        sock.close()
+                    except Exception:
+                        pass
+        if last_error is not None:
+            raise last_error
+        raise OSError('No IPv4 address available for updater host.')
+
+
+class _ClockChatIPv4HTTPSHandler(urllib.request.HTTPSHandler):
+    """HTTPS handler that routes updater requests through IPv4 only."""
+    def https_open(self, req):
+        return self.do_open(
+            _ClockChatIPv4HTTPSConnection, req, context=self._context
+        )
+
+
+def _clockchat_urlopen(request, timeout):
+    # A private opener keeps the IPv4 preference limited to updater traffic.
+    opener = urllib.request.build_opener(_ClockChatIPv4HTTPSHandler)
+    return opener.open(request, timeout=timeout)
+
+
 def _clockchat_version_tuple(value):
     try:
         parts = str(value).strip().split('.')
@@ -10337,7 +10388,7 @@ def _clockchat_check_update_worker():
             _CLOCKCHAT_UPDATE_MANIFEST,
             headers={'User-Agent': 'ClockChat-Updater/1.0'},
         )
-        with urllib.request.urlopen(req, timeout=12) as response:
+        with _clockchat_urlopen(req, timeout=12) as response:
             raw = response.read(64 * 1024 + 1)
         if len(raw) > 64 * 1024:
             raise ValueError('Update manifest is too large.')
@@ -10397,7 +10448,7 @@ def _clockchat_start_update_download(download_url, remote_version):
                 download_url,
                 headers={'User-Agent': 'ClockChat-Updater/1.0'},
             )
-            with urllib.request.urlopen(req, timeout=30) as response:
+            with _clockchat_urlopen(req, timeout=30) as response:
                 total_header = response.headers.get('Content-Length')
                 total = int(total_header) if total_header and total_header.isdigit() else 0
                 if total and (total < 1024 or total > 5 * 1024 * 1024):
