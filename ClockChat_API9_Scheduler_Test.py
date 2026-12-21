@@ -2693,29 +2693,18 @@ def _weather_text():
     else:
         is_day_value = _is_day()
 
-    # Keep the weather symbol inside the same text run as the city and
-    # temperature. This makes its position follow the actual font metrics,
-    # punctuation, weekday/date text and the user's Main Page scale.
+    # Always show the weather icon selected in Weather settings.
+    # The Moon phase is added only while its configured From/Until window is active.
     glyph = _main_weather_glyph()
-    if is_day_value:
-        weather_display = (
-            f'{location_name} {temp} ({glyph})' if glyph
-            else f'{location_name} {temp}'
-        )
+    moon_icon = _moon_icon_for_main_menu()
+    if moon_icon:
+        icons_text = f'{moon_icon} - {glyph}' if glyph else moon_icon
     else:
-        # On clear nights, show a Moon phase icon only when its settings and
-        # From/Until time window allow it. Other weather glyphs stay independent.
-        moon_icon = _moon_icon_for_main_menu()
-        try:
-            clear_night = code is None or int(code) in (800, 1000)
-        except (TypeError, ValueError):
-            clear_night = True
-        if clear_night:
-            weather_display = f'{location_name} {temp} ({moon_icon})' if moon_icon else f'{location_name} {temp}'
-        elif glyph:
-            weather_display = f'{location_name} {temp} ({glyph})'
-        else:
-            weather_display = f'{location_name} {temp}'
+        icons_text = glyph
+    weather_display = (
+        f'{location_name} {temp} ({icons_text})' if icons_text
+        else f'{location_name} {temp}'
+    )
 
     # Network status is rendered in its own HUD-safe widget. Keeping it out
     # of this line prevents transient status glyphs from extending underneath
@@ -2724,22 +2713,11 @@ def _weather_text():
 
 
 def _main_weather_glyph():
-    '''Return the live weather glyph used by the Main Page text line.'''
+    '''Return the actual weather icon selected in Weather settings.'''
     with _weather_lock:
         code = _weather_data.get('weather_code')
         condition_text = _weather_data.get('condition_text') or ''
-        is_day_value = _weather_data.get('is_day')
-    if is_day_value is None:
-        is_day_value = _is_day()
-    else:
-        is_day_value = bool(int(is_day_value))
-    # Match legacy night behavior: clear night shows only the Moon phase.
-    try:
-        if not is_day_value and (code is None or int(code) in (800, 1000)):
-            return ''
-    except (TypeError, ValueError):
-        pass
-    return _smart_display_emoji() or _weather_emoji(code, condition_text)
+    return _weather_emoji(code, condition_text)
 
 
 def _main_text(now=None):
