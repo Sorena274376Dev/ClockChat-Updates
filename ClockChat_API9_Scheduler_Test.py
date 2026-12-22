@@ -10303,7 +10303,7 @@ _CLOCKCHAT_UPDATE_MANIFEST = (
     'https://raw.githubusercontent.com/Sorena274376Dev/'
     'ClockChat-Updates/main/update.json'
 )
-_CLOCKCHAT_UPDATE_VERSION = '1.4'
+_CLOCKCHAT_UPDATE_VERSION = '1.5'
 _CLOCKCHAT_UPDATE_FILENAME = 'ClockChat_API9_Scheduler_Test.py'
 _CLOCKCHAT_UPDATE_LOCK = threading.Lock()
 _CLOCKCHAT_UPDATE_STATE = {
@@ -10398,6 +10398,20 @@ def _clockchat_version_is_newer(remote, local):
         return False
     width = max(len(a), len(b))
     return a + (0,) * (width - len(a)) > b + (0,) * (width - len(b))
+
+
+def _clockchat_extract_source_version(source_text):
+    # Read the version embedded in the downloaded Python source itself.
+    prefix = '_CLOCKCHAT_UPDATE_VERSION'
+    for line in source_text.splitlines():
+        stripped = line.strip()
+        if stripped.startswith(prefix) and '=' in stripped:
+            value = stripped.split('=', 1)[1].strip()
+            if len(value) >= 2 and value[0] in ('"', "'") and value[-1] == value[0]:
+                version = value[1:-1].strip()
+                if _clockchat_version_tuple(version):
+                    return version
+    raise ValueError('Downloaded file has no valid embedded ClockChat version.')
 
 
 def _clockchat_check_update_worker():
@@ -10502,11 +10516,32 @@ def _clockchat_start_update_download(download_url, remote_version):
             if 'class ClockChatModNew(Plugin)' not in source_text:
                 raise ValueError('Downloaded file is not a ClockChat plugin.')
 
+            # The manifest version and the Python source version must agree.
+            # This prevents a stale GitHub .py file from being installed as a
+            # newer release just because update.json advertises a higher one.
+            embedded_version = _clockchat_extract_source_version(source_text)
+            if _clockchat_version_tuple(embedded_version) != _clockchat_version_tuple(remote_version):
+                raise ValueError(
+                    'Version mismatch: manifest says %s but downloaded file is %s.'
+                    % (remote_version, embedded_version)
+                )
+
             # Replace only this ClockChat file; preserve a backup beside it.
             import shutil
             shutil.copy2(target_path, backup_path)
             os.replace(temp_path, target_path)
             temp_path = None
+
+            # Verify the installed target too; roll back if it is not the
+            # exact version advertised by the manifest.
+            with open(target_path, 'r', encoding='utf-8-sig') as installed_file:
+                installed_text = installed_file.read()
+            installed_version = _clockchat_extract_source_version(installed_text)
+            if _clockchat_version_tuple(installed_version) != _clockchat_version_tuple(remote_version):
+                os.replace(backup_path, target_path)
+                raise ValueError(
+                    'Installed version verification failed; previous file restored.'
+                )
             with _CLOCKCHAT_UPDATE_LOCK:
                 _CLOCKCHAT_UPDATE_STATE.update({
                     'status': 'complete',
