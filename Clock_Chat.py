@@ -10303,7 +10303,7 @@ _CLOCKCHAT_UPDATE_MANIFEST = (
     'https://raw.githubusercontent.com/Sorena274376Dev/'
     'ClockChat-Updates/main/update.json'
 )
-_CLOCKCHAT_UPDATE_VERSION = '1.6'
+_CLOCKCHAT_UPDATE_VERSION = '1.7'
 _CLOCKCHAT_UPDATE_FILENAME = 'ClockChat_API9_Scheduler_Test.py'
 _CLOCKCHAT_UPDATE_LOCK = threading.Lock()
 _CLOCKCHAT_UPDATE_STATE = {
