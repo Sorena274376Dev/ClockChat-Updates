@@ -8616,10 +8616,16 @@ def _cc_register_fullscreen_panel(window):
         pass
     # A pending update must be shown on whichever ClockChat settings page
     # was just opened, not only after returning to the main settings menu.
+    # Queue the check on the UI thread; an unreferenced AppTimer can be
+    # discarded before it fires on some builds.
     try:
-        bui.AppTimer(0.10, _clockchat_show_pending_update)
-    except Exception:
-        pass
+        bui.pushcall(_clockchat_show_pending_update)
+    except Exception as exc:
+        print('ClockChat updater: could not queue pending-update check:', exc)
+        try:
+            _clockchat_show_pending_update()
+        except Exception as inner_exc:
+            print('ClockChat updater: pending-update check failed:', inner_exc)
 
 
 def _cc_fullscreen_scale(width, height):
@@ -10320,9 +10326,10 @@ _CLOCKCHAT_UPDATE_MANIFEST = (
     'https://raw.githubusercontent.com/Sorena274376Dev/'
     'ClockChat-Updates/main/update.json'
 )
-_CLOCKCHAT_UPDATE_VERSION = '1.8'
+_CLOCKCHAT_UPDATE_VERSION = '1.7'
 _CLOCKCHAT_UPDATE_LOCK = threading.Lock()
 _CLOCKCHAT_UPDATE_CHECK_STARTED = False
+_CLOCKCHAT_UPDATE_CHECK_DONE = False
 _CLOCKCHAT_UPDATE_STATE = {
     'status': 'idle', 'downloaded': 0, 'total': 0,
     'message': '', 'error': '', 'version': '', 'cancel_requested': False,
@@ -10419,6 +10426,8 @@ def _clockchat_version_is_newer(remote, local):
 
 
 def _clockchat_check_update_worker():
+    global _CLOCKCHAT_UPDATE_CHECK_DONE
+    print('ClockChat updater: check worker started.')
     try:
         req = urllib.request.Request(
             _CLOCKCHAT_UPDATE_MANIFEST,
@@ -10457,9 +10466,11 @@ def _clockchat_check_update_worker():
             raise ValueError('Invalid update version.')
         if not _clockchat_version_tuple(minimum_version):
             raise ValueError('Invalid minimum version.')
+        print('ClockChat updater: manifest received; local=' + _CLOCKCHAT_UPDATE_VERSION + ', remote=' + remote_version + '.')
         if _clockchat_version_is_newer(minimum_version, _CLOCKCHAT_UPDATE_VERSION):
             raise ValueError('This update requires a newer base version.')
         if _clockchat_version_is_newer(remote_version, _CLOCKCHAT_UPDATE_VERSION):
+            print('ClockChat updater: newer version found; sending result to game UI.')
             changelog = manifest.get('changelog', [])
             if not isinstance(changelog, list):
                 changelog = []
@@ -10468,12 +10479,16 @@ def _clockchat_check_update_worker():
                 lambda: _clockchat_open_update_window(remote_version, download_url, details),
                 from_other_thread=True,
             )
+        else:
+            print('ClockChat updater: no newer version is available.')
+        with _CLOCKCHAT_UPDATE_LOCK:
+            _CLOCKCHAT_UPDATE_CHECK_DONE = True
     except Exception as exc:
         # Allow another attempt the next time the settings panel is opened.
         global _CLOCKCHAT_UPDATE_CHECK_STARTED
         with _CLOCKCHAT_UPDATE_LOCK:
             _CLOCKCHAT_UPDATE_CHECK_STARTED = False
-        print('ClockChat update check skipped:', exc)
+        print('ClockChat update check skipped:', repr(exc))
 
 
 def _clockchat_start_update_download(download_url, remote_version):
@@ -10761,15 +10776,18 @@ def _clockchat_any_settings_panel_open():
 def _clockchat_open_update_window(version, download_url, changelog=''):
     global _CLOCKCHAT_UPDATE_WINDOW, _CLOCKCHAT_PENDING_UPDATE
     try:
+        print('ClockChat updater: UI callback received for version ' + str(version) + '.')
         # Do not interrupt gameplay or unrelated screens. Show the update as
         # soon as any ClockChat settings page is open.
         if not _clockchat_any_settings_panel_open():
+            print('ClockChat updater: settings panel not detected; keeping update pending.')
             _CLOCKCHAT_PENDING_UPDATE = (version, download_url, changelog)
             return
         if _CLOCKCHAT_UPDATE_WINDOW is not None:
             return
         _CLOCKCHAT_PENDING_UPDATE = None
         _CLOCKCHAT_UPDATE_WINDOW = None
+        print('ClockChat updater: opening update window.')
         _ClockChatUpdateWindow(version, download_url, changelog)
     except Exception as exc:
         print('ClockChat update window error:', exc)
@@ -10788,9 +10806,11 @@ def _clockchat_schedule_update_check():
     """Check once per app session, triggered when the app starts."""
     global _CLOCKCHAT_UPDATE_CHECK_STARTED
     with _CLOCKCHAT_UPDATE_LOCK:
-        if _CLOCKCHAT_UPDATE_CHECK_STARTED:
+        if _CLOCKCHAT_UPDATE_CHECK_STARTED or _CLOCKCHAT_UPDATE_CHECK_DONE:
+            print('ClockChat updater: check already started or completed.')
             return
         _CLOCKCHAT_UPDATE_CHECK_STARTED = True
+    print('ClockChat updater: scheduling background check.')
     try:
         threading.Thread(
             target=_clockchat_check_update_worker,
