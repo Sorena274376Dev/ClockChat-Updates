@@ -2,9 +2,9 @@
   "version": "1.6",
   "download_url": "https://raw.githubusercontent.com/Sorena274376Dev/ClockChat-Updates/main/Clock_Chat.py",
   "changelog": [
-    "Updated from the current installed ClockChat source",
+    "Updated to version 1.6",
     "Preserved existing ClockChat features and settings",
-    "Aligned the updater version with release 1.5"
+    "Added support for changing the plugin filename"
   ],
   "minimum_version": "1.0"
 }
