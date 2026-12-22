@@ -9212,6 +9212,12 @@ class _SettingsWindow:
 
         bui.containerwidget(edit=self._root, cancel_button=self._close_btn)
         _cc_register_fullscreen_panel(self)
+        # If the update check finished while a child panel was open, show its
+        # result only after the main ClockChat settings panel is back on screen.
+        try:
+            bui.AppTimer(0.10, _clockchat_show_pending_update)
+        except Exception:
+            pass
 
     def _toggle_fullscreen(self):
         """Switch between the normal panel and a screen-fitted panel."""
@@ -9430,6 +9436,8 @@ def _open_settings():
     global _settings_window
     if _settings_window is not None:
         return
+    # Update checks run at app startup. Opening settings only reveals a
+    # previously discovered update; it does not start another network check.
     _SettingsWindow()
 
 
@@ -10304,13 +10312,15 @@ _CLOCKCHAT_UPDATE_MANIFEST = (
     'https://raw.githubusercontent.com/Sorena274376Dev/'
     'ClockChat-Updates/main/update.json'
 )
-_CLOCKCHAT_UPDATE_VERSION = '1.6'
+_CLOCKCHAT_UPDATE_VERSION = '1.7'
 _CLOCKCHAT_UPDATE_LOCK = threading.Lock()
+_CLOCKCHAT_UPDATE_CHECK_STARTED = False
 _CLOCKCHAT_UPDATE_STATE = {
     'status': 'idle', 'downloaded': 0, 'total': 0,
     'message': '', 'error': '', 'version': '', 'cancel_requested': False,
 }
 _CLOCKCHAT_UPDATE_WINDOW = None
+_CLOCKCHAT_PENDING_UPDATE = None
 
 
 class _ClockChatIPv4HTTPSConnection(http.client.HTTPSConnection):
@@ -10434,8 +10444,10 @@ def _clockchat_check_update_worker():
                 from_other_thread=True,
             )
     except Exception as exc:
-        # Update checks are optional; network or manifest errors must not affect
-        # normal ClockChat startup.
+        # Allow another attempt the next time the settings panel is opened.
+        global _CLOCKCHAT_UPDATE_CHECK_STARTED
+        with _CLOCKCHAT_UPDATE_LOCK:
+            _CLOCKCHAT_UPDATE_CHECK_STARTED = False
         print('ClockChat update check skipped:', exc)
 
 
@@ -10704,22 +10716,45 @@ class _ClockChatUpdateWindow:
 
 
 def _clockchat_open_update_window(version, download_url, changelog=''):
-    global _CLOCKCHAT_UPDATE_WINDOW
+    global _CLOCKCHAT_UPDATE_WINDOW, _CLOCKCHAT_PENDING_UPDATE
     try:
+        # Never interrupt gameplay or another screen. Keep the result pending
+        # until the main ClockChat settings panel is visible again.
+        if _settings_window is None:
+            _CLOCKCHAT_PENDING_UPDATE = (version, download_url, changelog)
+            return
         if _CLOCKCHAT_UPDATE_WINDOW is not None:
             return
+        _CLOCKCHAT_UPDATE_WINDOW = None
         _ClockChatUpdateWindow(version, download_url, changelog)
     except Exception as exc:
         print('ClockChat update window error:', exc)
 
 
+def _clockchat_show_pending_update():
+    global _CLOCKCHAT_PENDING_UPDATE
+    if _settings_window is None or _CLOCKCHAT_PENDING_UPDATE is None:
+        return
+    pending = _CLOCKCHAT_PENDING_UPDATE
+    _CLOCKCHAT_PENDING_UPDATE = None
+    _clockchat_open_update_window(*pending)
+
+
 def _clockchat_schedule_update_check():
+    """Check once per app session at startup; defer any popup until settings."""
+    global _CLOCKCHAT_UPDATE_CHECK_STARTED
+    with _CLOCKCHAT_UPDATE_LOCK:
+        if _CLOCKCHAT_UPDATE_CHECK_STARTED:
+            return
+        _CLOCKCHAT_UPDATE_CHECK_STARTED = True
     try:
         threading.Thread(
             target=_clockchat_check_update_worker,
             name='ClockChatUpdateCheck', daemon=True,
         ).start()
     except Exception as exc:
+        with _CLOCKCHAT_UPDATE_LOCK:
+            _CLOCKCHAT_UPDATE_CHECK_STARTED = False
         print('ClockChat update scheduler error:', exc)
 
 
@@ -10750,6 +10785,11 @@ class ClockChatModNew(Plugin):
         # immediately so it cannot return on the next reload.
         _save_settings()
 
+        # Check for updates once when the game starts. Any available update is
+        # stored as pending and is only shown when the ClockChat settings panel
+        # becomes visible; opening the panel does not trigger another check.
+        _clockchat_schedule_update_check()
+
         # Fetch immediately at app start using the persisted city/refresh values.
         token = _bump_weather_token()
         settings = _current_settings()
@@ -10773,10 +10813,3 @@ class ClockChatModNew(Plugin):
         else:
             self._set_network_status_disabled()
 
-        # Schedule the optional update check on BombSquad's API 9 logic loop.
-        # The network check itself remains isolated in its worker thread.
-        try:
-            ba.app.asyncio_loop.call_later(
-                8.0, _clockchat_schedule_update_check)
-        except Exception as exc:
-            print('ClockChat update scheduling skipped:', exc)
