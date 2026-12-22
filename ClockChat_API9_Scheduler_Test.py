@@ -10320,9 +10320,27 @@ class _ClockChatIPv4HTTPSConnection(http.client.HTTPSConnection):
         if getattr(self, '_tunnel_host', None):
             return http.client.HTTPSConnection.connect(self)
 
-        addresses = socket.getaddrinfo(
-            self.host, self.port, socket.AF_INET, socket.SOCK_STREAM
-        )
+        try:
+            addresses = socket.getaddrinfo(
+                self.host, self.port, socket.AF_INET, socket.SOCK_STREAM
+            )
+        except OSError:
+            # Some embedded Android Python builds fail IPv4 DNS resolution
+            # even when the same host is reachable from the system resolver.
+            # Keep TLS SNI and certificate validation bound to the hostname.
+            addresses = []
+
+        if not addresses and self.host == 'raw.githubusercontent.com':
+            addresses = [
+                (socket.AF_INET, socket.SOCK_STREAM, 0, '', (ip, self.port))
+                for ip in (
+                    '185.199.108.133',
+                    '185.199.109.133',
+                    '185.199.110.133',
+                    '185.199.111.133',
+                )
+            ]
+
         last_error = None
         for family, socktype, proto, _canonname, sockaddr in addresses:
             sock = None
