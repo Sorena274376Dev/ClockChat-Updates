@@ -8614,6 +8614,12 @@ def _cc_register_fullscreen_panel(window):
         _cc_fullscreen_panels.add(window)
     except Exception:
         pass
+    # A pending update must be shown on whichever ClockChat settings page
+    # was just opened, not only after returning to the main settings menu.
+    try:
+        bui.AppTimer(0.10, _clockchat_show_pending_update)
+    except Exception:
+        pass
 
 
 def _cc_fullscreen_scale(width, height):
@@ -10314,7 +10320,7 @@ _CLOCKCHAT_UPDATE_MANIFEST = (
     'https://raw.githubusercontent.com/Sorena274376Dev/'
     'ClockChat-Updates/main/update.json'
 )
-_CLOCKCHAT_UPDATE_VERSION = '1.8'
+_CLOCKCHAT_UPDATE_VERSION = '1.7'
 _CLOCKCHAT_UPDATE_LOCK = threading.Lock()
 _CLOCKCHAT_UPDATE_CHECK_STARTED = False
 _CLOCKCHAT_UPDATE_STATE = {
@@ -10418,8 +10424,25 @@ def _clockchat_check_update_worker():
             _CLOCKCHAT_UPDATE_MANIFEST,
             headers={'User-Agent': 'ClockChat-Updater/1.0'},
         )
-        with _clockchat_urlopen(req, timeout=12) as response:
-            raw = response.read(64 * 1024 + 1)
+        # Mobile connections can occasionally stall while reading GitHub.
+        # Retry only network/transport failures; do not retry invalid manifests.
+        raw = None
+        last_network_error = None
+        for attempt in range(3):
+            try:
+                with _clockchat_urlopen(req, timeout=30) as response:
+                    raw = response.read(64 * 1024 + 1)
+                last_network_error = None
+                break
+            except (urllib.error.URLError, TimeoutError, socket.timeout,
+                    OSError, http.client.HTTPException) as exc:
+                last_network_error = exc
+                if attempt < 2:
+                    time.sleep(2 * (attempt + 1))
+        if last_network_error is not None:
+            raise last_network_error
+        if raw is None:
+            raise OSError('Could not read the update manifest.')
         if len(raw) > 64 * 1024:
             raise ValueError('Update manifest is too large.')
         manifest = json.loads(raw.decode('utf-8'))
@@ -10717,16 +10740,35 @@ class _ClockChatUpdateWindow:
             pass
 
 
+def _clockchat_any_settings_panel_open():
+    """Return True when any registered ClockChat settings panel is visible."""
+    try:
+        for panel in list(_cc_fullscreen_panels):
+            root = getattr(panel, '_root', None)
+            if root is not None and root.exists():
+                return True
+    except Exception:
+        pass
+    # Keep compatibility with the main settings window if it has not yet
+    # been added to the shared panel registry.
+    try:
+        root = getattr(_settings_window, '_root', None)
+        return root is not None and root.exists()
+    except Exception:
+        return False
+
+
 def _clockchat_open_update_window(version, download_url, changelog=''):
     global _CLOCKCHAT_UPDATE_WINDOW, _CLOCKCHAT_PENDING_UPDATE
     try:
-        # Never interrupt gameplay or another screen. Keep the result pending
-        # until the main ClockChat settings panel is visible again.
-        if _settings_window is None:
+        # Do not interrupt gameplay or unrelated screens. Show the update as
+        # soon as any ClockChat settings page is open.
+        if not _clockchat_any_settings_panel_open():
             _CLOCKCHAT_PENDING_UPDATE = (version, download_url, changelog)
             return
         if _CLOCKCHAT_UPDATE_WINDOW is not None:
             return
+        _CLOCKCHAT_PENDING_UPDATE = None
         _CLOCKCHAT_UPDATE_WINDOW = None
         _ClockChatUpdateWindow(version, download_url, changelog)
     except Exception as exc:
@@ -10735,7 +10777,7 @@ def _clockchat_open_update_window(version, download_url, changelog=''):
 
 def _clockchat_show_pending_update():
     global _CLOCKCHAT_PENDING_UPDATE
-    if _settings_window is None or _CLOCKCHAT_PENDING_UPDATE is None:
+    if not _clockchat_any_settings_panel_open() or _CLOCKCHAT_PENDING_UPDATE is None:
         return
     pending = _CLOCKCHAT_PENDING_UPDATE
     _CLOCKCHAT_PENDING_UPDATE = None
