@@ -9436,8 +9436,10 @@ def _open_settings():
     global _settings_window
     if _settings_window is not None:
         return
-    # Update checks run at app startup. Opening settings only reveals a
-    # previously discovered update; it does not start another network check.
+    # The startup check is normally already running; this call is a safe
+    # fallback for cases where the settings panel opens before app startup
+    # has triggered it. The scheduler prevents duplicate checks per session.
+    _clockchat_schedule_update_check()
     _SettingsWindow()
 
 
@@ -10312,7 +10314,7 @@ _CLOCKCHAT_UPDATE_MANIFEST = (
     'https://raw.githubusercontent.com/Sorena274376Dev/'
     'ClockChat-Updates/main/update.json'
 )
-_CLOCKCHAT_UPDATE_VERSION = '1.8'
+_CLOCKCHAT_UPDATE_VERSION = '1.7'
 _CLOCKCHAT_UPDATE_LOCK = threading.Lock()
 _CLOCKCHAT_UPDATE_CHECK_STARTED = False
 _CLOCKCHAT_UPDATE_STATE = {
@@ -10741,7 +10743,7 @@ def _clockchat_show_pending_update():
 
 
 def _clockchat_schedule_update_check():
-    """Check once per app session at startup; defer any popup until settings."""
+    """Check once per app session, triggered when the app starts."""
     global _CLOCKCHAT_UPDATE_CHECK_STARTED
     with _CLOCKCHAT_UPDATE_LOCK:
         if _CLOCKCHAT_UPDATE_CHECK_STARTED:
@@ -10785,11 +10787,6 @@ class ClockChatModNew(Plugin):
         # immediately so it cannot return on the next reload.
         _save_settings()
 
-        # Check for updates once when the game starts. Any available update is
-        # stored as pending and is only shown when the ClockChat settings panel
-        # becomes visible; opening the panel does not trigger another check.
-        _clockchat_schedule_update_check()
-
         # Fetch immediately at app start using the persisted city/refresh values.
         token = _bump_weather_token()
         settings = _current_settings()
@@ -10812,4 +10809,8 @@ class ClockChatModNew(Plugin):
                 30.0, _start_network_probe, repeat=True)
         else:
             self._set_network_status_disabled()
+
+        # Check for ClockChat updates once at app startup. Any available
+        # update stays pending until the main ClockChat settings panel opens.
+        _clockchat_schedule_update_check()
 
