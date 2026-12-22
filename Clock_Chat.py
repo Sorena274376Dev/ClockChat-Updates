@@ -10312,7 +10312,7 @@ _CLOCKCHAT_UPDATE_MANIFEST = (
     'https://raw.githubusercontent.com/Sorena274376Dev/'
     'ClockChat-Updates/main/update.json'
 )
-_CLOCKCHAT_UPDATE_VERSION = '1.7'
+_CLOCKCHAT_UPDATE_VERSION = '1.8'
 _CLOCKCHAT_UPDATE_LOCK = threading.Lock()
 _CLOCKCHAT_UPDATE_CHECK_STARTED = False
 _CLOCKCHAT_UPDATE_STATE = {
